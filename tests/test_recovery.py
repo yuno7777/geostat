@@ -133,3 +133,74 @@ def test_inventory_identifies_owned_scratch(tmp_path):
             recovery.inventory(conn, root, 1)["scratch_directories"][0]["owner"]["state"]
             == "inactive"
         )
+
+
+def test_recovery_claim_prevents_races_and_records_failure(tmp_path, monkeypatch, capsys):
+    import subprocess
+    import sys
+
+    root = tmp_path / "runs"
+    root.mkdir()
+    registry = tmp_path / "registry.sqlite3"
+    monkeypatch.setattr(settings, "DB_PATH", registry)
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "runs_dir", lambda: root)
+    with closing(db.connect(registry)) as conn:
+        db.init_db(conn)
+        run = db.RunCtx(conn, "analyze", run_id="abandoned", console=False)
+        conn.execute("UPDATE runs SET started_at='2020-01-01T00:00:00Z' WHERE id=?", (run.run_id,))
+        conn.commit()
+        with pytest.raises(ValueError, match="active"):
+            recovery.mark_interrupted(conn, root, run.run_id, 1, apply=True)
+        run.ownership.close()
+        preview = recovery.mark_interrupted(conn, root, run.run_id, 1)
+        assert preview == {"run_id": run.run_id, "action": "mark_failed", "applied": False}
+        assert db.get_run(conn, run.run_id)["status"] == "started"
+
+        from geostat.ownership import claim_inactive
+
+        with claim_inactive(root, run.run_id):
+            script = (
+                "import sys; from pathlib import Path; from geostat.ownership import RunOwnership; "
+                "RunOwnership(Path(sys.argv[1]), 'abandoned')"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", script, str(root)], capture_output=True, text=True
+            )
+            assert result.returncode != 0
+        assert cli.main(["recovery", "--run", run.run_id, "--older-than-hours", "1"]) == 0
+        assert not json.loads(capsys.readouterr().out)["applied"]
+        assert (
+            cli.main(["recovery", "--run", run.run_id, "--older-than-hours", "1", "--apply"]) == 0
+        )
+        assert json.loads(capsys.readouterr().out)["applied"]
+        recovered = db.get_run(conn, run.run_id)
+        assert recovered["status"] == "failed"
+        assert recovered["finished_at"]
+        assert db.run_events(conn, run.run_id)[0]["level"] == "warn"
+        with pytest.raises(ValueError, match="not an unfinished"):
+            recovery.mark_interrupted(conn, root, run.run_id, 1, apply=True)
+
+
+def test_recovery_refuses_unknown_foreign_and_fresh_runs(tmp_path, monkeypatch):
+    from geostat.ownership import owner_path
+
+    root = tmp_path / "runs"
+    root.mkdir()
+    monkeypatch.setattr(settings, "runs_dir", lambda: root)
+    with closing(db.connect(tmp_path / "registry.sqlite3")) as conn:
+        db.init_db(conn)
+        run = db.RunCtx(conn, "analyze", run_id="test-run", console=False)
+        run.ownership.close()
+        with pytest.raises(ValueError, match="newer"):
+            recovery.mark_interrupted(conn, root, run.run_id, 1, apply=True)
+        conn.execute("UPDATE runs SET started_at='2020-01-01T00:00:00Z' WHERE id=?", (run.run_id,))
+        conn.commit()
+        metadata = owner_path(root, run.run_id).with_suffix(".json")
+        metadata.write_text(json.dumps({"run_id": run.run_id, "host": "foreign", "pid": 7}))
+        with pytest.raises(ValueError, match="locally"):
+            recovery.mark_interrupted(conn, root, run.run_id, 1, apply=True)
+        metadata.unlink()
+        with pytest.raises(ValueError, match="cannot be verified"):
+            recovery.mark_interrupted(conn, root, run.run_id, 1, apply=True)
+        assert db.get_run(conn, run.run_id)["status"] == "started"

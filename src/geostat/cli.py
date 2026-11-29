@@ -56,14 +56,21 @@ def cmd_doctor(ns: argparse.Namespace) -> int:
 def cmd_recovery(ns: argparse.Namespace) -> int:
     import sqlite3
 
-    from geostat.recovery import format_inventory, inventory
+    from geostat.recovery import format_inventory, inventory, mark_interrupted
 
     path = settings.DB_PATH.resolve()
     if not path.is_file():
         raise ValueError(f"registry not found: {path}; run geostat init-db first")
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+    if ns.apply and not ns.run:
+        raise ValueError("--apply requires an explicit --run")
+    mode = "rw" if ns.apply else "ro"
+    with closing(sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True, timeout=5)) as conn:
         conn.row_factory = sqlite3.Row
-        report = inventory(conn, settings.ARTIFACTS_DIR / "runs", ns.older_than_hours)
+        root = settings.ARTIFACTS_DIR / "runs"
+        if ns.run:
+            report = mark_interrupted(conn, root, ns.run, ns.older_than_hours, apply=ns.apply)
+        else:
+            report = inventory(conn, root, ns.older_than_hours)
     print(format_inventory(report))
     return 0
 
@@ -531,6 +538,10 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=24,
         help="minimum age in hours for inventory entries (default: 24)",
+    )
+    recovery.add_argument("--run", help="preview recovery for one inactive run ID")
+    recovery.add_argument(
+        "--apply", action="store_true", help="mark the selected inactive run failed"
     )
     recovery.set_defaults(func=cmd_recovery)
 

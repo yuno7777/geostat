@@ -6,6 +6,8 @@ import json
 import os
 import socket
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
@@ -104,3 +106,35 @@ def inspect_owner(root: Path, run_id: str) -> dict[str, object]:
         return result
     except (OSError, ValueError, TypeError):
         return {"state": "unknown", "reason": "ownership unavailable"}
+
+
+@contextmanager
+def claim_inactive(root: Path, run_id: str) -> Iterator[None]:
+    """Hold an existing, local ownership lock throughout a recovery transaction."""
+    path = owner_path(root, run_id)
+    metadata = path.with_suffix(".json")
+    if path.is_symlink() or metadata.is_symlink() or path.parent.is_symlink():
+        raise ValueError("ownership records cannot be symbolic links")
+    try:
+        file = path.open("r+b")
+    except OSError as exc:
+        raise ValueError(f"ownership lock unavailable for {run_id}") from exc
+    with file:
+        if not _lock(file, wait=False):
+            raise ValueError(f"run owner is active or cannot be verified: {run_id}")
+        try:
+            with metadata.open("rb") as stream:
+                record = json.load(stream)
+            if (
+                not isinstance(record, dict)
+                or record.get("run_id") != run_id
+                or record.get("host") != socket.gethostname()
+                or type(record.get("pid")) is not int
+                or record["pid"] <= 0
+            ):
+                raise ValueError(f"run ownership cannot be verified locally: {run_id}")
+            yield
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"run ownership cannot be verified: {run_id}") from exc
+        finally:
+            _unlock(file)

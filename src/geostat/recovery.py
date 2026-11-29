@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from geostat.ownership import inspect_owner
+from geostat.ownership import claim_inactive, inspect_owner
 
 SCRATCH_PREFIXES = (".geostat-export-", ".geostat-batch-", ".geostat-monitor-")
 
@@ -73,3 +73,52 @@ def inventory(conn: sqlite3.Connection, root: Path, age_hours: float) -> dict[st
 
 def format_inventory(report: dict[str, Any]) -> str:
     return json.dumps(report, indent=2, ensure_ascii=False)
+
+
+def mark_interrupted(
+    conn: sqlite3.Connection, root: Path, run_id: str, age_hours: float, *, apply: bool = False
+) -> dict[str, Any]:
+    """Mark one confirmed inactive run failed under its owner lock and a DB transaction."""
+    if not math.isfinite(age_hours) or age_hours <= 0:
+        raise ValueError("--older-than-hours must be a positive finite number")
+    cutoff = datetime.fromtimestamp(time.time() - age_hours * 3600, UTC).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    with claim_inactive(root, run_id):
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status, started_at, finished_at FROM runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"run not found: {run_id}")
+            if row["status"] != "started" or row["finished_at"] is not None:
+                raise ValueError(f"run is not an unfinished started run: {run_id}")
+            try:
+                started = datetime.strptime(row["started_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                    tzinfo=UTC
+                )
+            except (ValueError, TypeError):
+                raise ValueError(f"run has an invalid start time: {run_id}") from None
+            if started > datetime.strptime(cutoff, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC):
+                raise ValueError(f"run is newer than the requested minimum age: {run_id}")
+            result = {"run_id": run_id, "action": "mark_failed", "applied": apply}
+            if apply:
+                from geostat.provenance import utcnow
+
+                now = utcnow()
+                conn.execute(
+                    "UPDATE runs SET status='failed', finished_at=?, error=? WHERE id=? AND status='started'",
+                    (now, "Recovered interrupted run after ownership verification", run_id),
+                )
+                conn.execute(
+                    "INSERT INTO run_events (run_id, ts, level, message) VALUES (?, ?, ?, ?)",
+                    (run_id, now, "warn", "Interrupted run marked failed by recovery"),
+                )
+                conn.commit()
+            else:
+                conn.rollback()
+            return result
+        except BaseException:
+            conn.rollback()
+            raise

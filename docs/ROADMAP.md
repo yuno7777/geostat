@@ -21,7 +21,8 @@ a held-out evaluation verifies their assumptions and limitations.
 - [x] Add resumable `analyze-batch` with bounded concurrency, progress, cancellation and input fingerprinting.
 - [x] Inventory old started runs and scratch directories without changing them. Test abrupt process termination and disk-full export failure.
 - [x] Record per-run OS ownership locks and associate new export scratch directories with run IDs.
-- [ ] Add guarded recovery and scratch cleanup after testing lock races and shared-storage behavior.
+- [x] Add guarded per-run failure recovery with lock race and local-host checks.
+- [ ] Add guarded scratch cleanup and test shared-storage behavior.
 - [x] Record flood product hashes, verify them on batch resume, and add `geostat doctor` for GDAL, CPU/GPU, registry, storage, and installed assets.
 
 ## Milestone 2 · Scientific validity and inputs
