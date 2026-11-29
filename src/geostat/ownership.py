@@ -83,12 +83,14 @@ def inspect_owner(root: Path, run_id: str) -> dict[str, object]:
     """Report lock state conservatively for local, valid ownership records."""
     try:
         path = owner_path(root, run_id)
+        if path.is_symlink() or path.with_suffix(".json").is_symlink() or path.parent.is_symlink():
+            return {"state": "unknown", "reason": "ownership records cannot be symbolic links"}
         with path.with_suffix(".json").open("rb") as file:
             record = json.load(file)
         if (
             not isinstance(record, dict)
             or record.get("run_id") != run_id
-            or not isinstance(record.get("pid"), int)
+            or type(record.get("pid")) is not int
             or record["pid"] <= 0
             or not isinstance(record.get("host"), str)
         ):
