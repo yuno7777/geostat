@@ -119,8 +119,14 @@ Reports include retries, cache-hit fraction among finished scenes, failures
 by stage, new output bytes, and wall-clock throughput. Stage timing percentiles
 include every recorded attempt that reached the stage. Reused exports contribute
 cache hits but add no bytes, pixels, tiles, or stage timings to the current batch.
-Memory peaks are sampled per worker process. The staging peak reflects the
-largest individual attempt, with concurrent batch totals available for future work.
+The report includes per-worker and per-attempt peaks and a
+`diagnostics.concurrent_resources` section. Every 50 ms the batch coordinator
+samples the resident memory of its readable workers and sums the logical sizes
+of files in its active scratch directories. It records maximum observed totals,
+sample counts, and worker coverage. Resident-memory totals can count shared
+pages more than once and exclude the coordinator. Disk totals exclude
+published artifacts and unrelated work. Brief spikes between samples may be
+missed.
 
 ## Export diagnostics
 

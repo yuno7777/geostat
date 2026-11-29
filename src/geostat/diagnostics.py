@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import perf_counter
 from typing import Literal, TypedDict
@@ -22,9 +23,9 @@ class StageReport(TypedDict):
     samples: int
 
 
-def _memory() -> int | None:
+def _memory(pid: int | None = None) -> int | None:
     try:
-        return resident_bytes()
+        return resident_bytes(pid)
     except (OSError, ValueError, IndexError, KeyError):
         return None
 
@@ -84,3 +85,67 @@ def measure_stage(report: dict[str, StageReport], name: str, *workdirs: Path) ->
             "sampled_peak_staging_bytes": peak_disk,
             "samples": samples,
         }
+
+
+def export_scratch_prefix(batch_id: str | None) -> str:
+    if batch_id is None:
+        return ".geostat-export-"
+    from geostat.settings import path_component
+
+    return f".geostat-batch-{path_component(batch_id, 'batch')}-export-"
+
+
+BATCH_SAMPLE_SECONDS = 0.05
+
+
+@contextmanager
+def monitor_batch(
+    batch_id: str, root: Path, report: dict[str, int | float | None]
+) -> Iterator[Path]:
+    """Measure simultaneous resource use of enrolled workers and batch scratch."""
+    prefix = export_scratch_prefix(batch_id)
+    peak_memory = peak_disk = None
+    max_workers = memory_samples = disk_samples = 0
+    seen: set[int] = set()
+    done = Event()
+
+    with TemporaryDirectory(prefix=".geostat-monitor-", dir=root) as directory:
+        workers = Path(directory)
+
+        def sample() -> None:
+            nonlocal peak_memory, peak_disk, max_workers, memory_samples, disk_samples
+            pids = {int(path.name) for path in workers.iterdir()}
+            seen.update(pids)
+            readings = [value for pid in pids if (value := _memory(pid)) is not None]
+            if readings:
+                peak_memory = max(peak_memory or 0, sum(readings))
+                max_workers = max(max_workers, len(readings))
+                memory_samples += 1
+            disk = _working_bytes(*root.glob(f"{prefix}*"))
+            if disk is not None:
+                peak_disk = max(peak_disk or 0, disk)
+                disk_samples += 1
+
+        def periodically() -> None:
+            while not done.wait(BATCH_SAMPLE_SECONDS):
+                sample()
+
+        monitor = Thread(target=periodically, daemon=True)
+        monitor.start()
+        try:
+            yield workers
+        finally:
+            done.set()
+            monitor.join()
+            sample()
+            report.update(
+                sample_interval_ms=BATCH_SAMPLE_SECONDS * 1000,
+                sampled_peak_total_worker_resident_mib=(
+                    round(peak_memory / MIB, 2) if peak_memory is not None else None
+                ),
+                sampled_peak_total_staging_bytes=peak_disk,
+                workers_seen=len(seen),
+                max_workers_sampled=max_workers,
+                memory_samples=memory_samples,
+                staging_samples=disk_samples,
+            )

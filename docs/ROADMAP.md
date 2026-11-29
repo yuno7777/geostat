@@ -43,7 +43,7 @@ a held-out evaluation verifies their assumptions and limitations.
 - [ ] Publish tagged wheel releases with checksums and verify a GPU installation separately.
 - [x] Persist export stage timing, sampled memory and staging disk use, throughput, and failed-stage diagnostics by run ID.
 - [x] Persist batch IDs and aggregate cache hits, retries, failures, stage timing, per-worker memory and throughput.
-- [ ] Sample total concurrent batch memory and staging disk use.
+- [x] Sample total concurrent worker memory and batch-specific staging disk use.
 - [x] Gate benchmark output equivalence and report performance regressions against Windows and Linux runner baselines.
 - [ ] Calibrate stable performance thresholds before enabling strict CI budgets.
 - [ ] Document native workstation installs, headless Linux scheduled execution, and an optional standardized container.

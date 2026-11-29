@@ -18,7 +18,7 @@ from rasterio.windows import Window
 import geostat.settings as settings
 from geostat import geoio, integrity, metrics
 from geostat.dataset import normalize_db
-from geostat.diagnostics import SAMPLE_SECONDS, StageReport, measure_stage
+from geostat.diagnostics import SAMPLE_SECONDS, StageReport, export_scratch_prefix, measure_stage
 from geostat.settings import DATASET_NAME, DATASET_VERSION, RAW_DIR
 from geostat.unet import DOWNSAMPLE_FACTOR, SmallUNet
 
@@ -123,6 +123,7 @@ def export_scene_flood(
     threshold: float = 0.5,
     tile_size: int = 256,
     make_label_comparison: bool = True,
+    _batch_id: str | None = None,
 ) -> dict[str, Any]:
     """Write and publish scene products without holding whole-scene arrays."""
     reports: dict[str, StageReport] = {}
@@ -130,7 +131,14 @@ def export_scene_flood(
     diagnostics: dict[str, Any] = {"sample_interval_ms": SAMPLE_SECONDS * 1000, "stages": reports}
     try:
         result = _export_scene_flood(
-            run, scene, weights_path, threshold, tile_size, make_label_comparison, reports
+            run,
+            scene,
+            weights_path,
+            threshold,
+            tile_size,
+            make_label_comparison,
+            reports,
+            _batch_id,
         )
     except Exception as exc:
         diagnostics.update(
@@ -167,6 +175,7 @@ def _export_scene_flood(
     tile_size: int,
     make_label_comparison: bool,
     reports: dict[str, StageReport],
+    batch_id: str | None,
 ) -> dict[str, Any]:
     with measure_stage(reports, "load_checkpoint"):
         _validate_options(tile_size, threshold)
@@ -188,7 +197,7 @@ def _export_scene_flood(
     label_path = _scene_path(scene, "Label")
     have_labels = make_label_comparison and label_path.exists()
     with (
-        TemporaryDirectory(prefix=".geostat-export-", dir=root) as scratch,
+        TemporaryDirectory(prefix=export_scratch_prefix(batch_id), dir=root) as scratch,
         rasterio.Env(GDAL_CACHEMAX=64 * 1024**2, CPL_TMPDIR=scratch),
     ):
         work = Path(scratch)
