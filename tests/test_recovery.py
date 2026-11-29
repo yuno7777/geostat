@@ -102,7 +102,7 @@ def test_ownership_tracks_live_and_exited_process(tmp_path, monkeypatch):
     assert ownership.inspect_owner(root, "live-run")["state"] == "inactive"
     assert ownership.inspect_owner(root, "never-created")["state"] == "unknown"
 
-    other = ownership.owner_path(root, "other")
+    other = ownership.owner_path(root, "other").with_suffix(".json")
     other.write_text(
         json.dumps({"run_id": "other", "host": "different-host", "pid": 1}), encoding="utf-8"
     )

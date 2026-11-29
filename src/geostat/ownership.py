@@ -59,14 +59,12 @@ class RunOwnership:
         try:
             if not _lock(self.file, wait=False):
                 raise RuntimeError(f"run ownership is already held: {run_id}")
-            self.file.seek(0)
-            self.file.truncate()
-            self.file.write(
-                json.dumps(
-                    {"run_id": run_id, "host": socket.gethostname(), "pid": os.getpid()}
-                ).encode("utf-8")
+            metadata = self.path.with_suffix(".json")
+            from geostat.geoio import save_json
+
+            save_json(
+                metadata, {"run_id": run_id, "host": socket.gethostname(), "pid": os.getpid()}
             )
-            self.file.flush()
         except BaseException:
             self.file.close()
             raise
@@ -83,7 +81,7 @@ def inspect_owner(root: Path, run_id: str) -> dict[str, object]:
     """Report lock state conservatively for local, valid ownership records."""
     try:
         path = owner_path(root, run_id)
-        with path.open("rb") as file:
+        with path.with_suffix(".json").open("rb") as file:
             record = json.load(file)
         if (
             not isinstance(record, dict)
