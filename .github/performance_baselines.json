@@ -1,0 +1,143 @@
+{
+  "source_run": 46241825267,
+  "runners": {
+    "ubuntu-latest": {
+      "gdal": "3.10.3",
+      "cases": {
+        "export/512/patchy/export": {
+          "repeats": 2,
+          "polygons": 1,
+          "valid_pixels": 256124,
+          "seconds": 0.14215,
+          "memory_mib": 432.02,
+          "staging_bytes": 1484594
+        },
+        "export/512/fragmented/export": {
+          "repeats": 2,
+          "polygons": 256,
+          "valid_pixels": 65536,
+          "seconds": 0.12995,
+          "memory_mib": 420.96,
+          "staging_bytes": 403582
+        },
+        "export/2048/patchy/export": {
+          "repeats": 2,
+          "polygons": 1,
+          "valid_pixels": 4097984,
+          "seconds": 1.9573,
+          "memory_mib": 463.63,
+          "staging_bytes": 30864332
+        },
+        "export/2048/fragmented/export": {
+          "repeats": 2,
+          "polygons": 4096,
+          "valid_pixels": 1048576,
+          "seconds": 1.66575,
+          "memory_mib": 466.84,
+          "staging_bytes": 6910230
+        },
+        "polygonization/8192/islands/extract": {
+          "repeats": 1,
+          "polygons": 65536,
+          "period": 32,
+          "seconds": 1.382616,
+          "memory_mib": 213.1,
+          "staging_bytes": 0
+        },
+        "polygonization/8192/islands/geojson": {
+          "repeats": 1,
+          "polygons": 65536,
+          "period": 32,
+          "seconds": 8.973643,
+          "memory_mib": 213.16,
+          "staging_bytes": 11827241
+        },
+        "polygonization/8192/holes/extract": {
+          "repeats": 1,
+          "polygons": 1,
+          "period": 32,
+          "seconds": 1.37417,
+          "memory_mib": 261.76,
+          "staging_bytes": 0
+        },
+        "polygonization/8192/holes/geojson": {
+          "repeats": 1,
+          "polygons": 1,
+          "period": 32,
+          "seconds": 2.916879,
+          "memory_mib": 348.17,
+          "staging_bytes": 5924560
+        }
+      }
+    },
+    "windows-latest": {
+      "gdal": "3.10.3",
+      "cases": {
+        "export/512/patchy/export": {
+          "repeats": 2,
+          "polygons": 1,
+          "valid_pixels": 256124,
+          "seconds": 0.28345,
+          "memory_mib": 272.71,
+          "staging_bytes": 1484374
+        },
+        "export/512/fragmented/export": {
+          "repeats": 2,
+          "polygons": 256,
+          "valid_pixels": 65536,
+          "seconds": 0.25315,
+          "memory_mib": 263.04,
+          "staging_bytes": 403768
+        },
+        "export/2048/patchy/export": {
+          "repeats": 2,
+          "polygons": 1,
+          "valid_pixels": 4097984,
+          "seconds": 3.767,
+          "memory_mib": 294.98,
+          "staging_bytes": 30882694
+        },
+        "export/2048/fragmented/export": {
+          "repeats": 2,
+          "polygons": 4096,
+          "valid_pixels": 1048576,
+          "seconds": 2.59,
+          "memory_mib": 297.66,
+          "staging_bytes": 6908849
+        },
+        "polygonization/8192/islands/extract": {
+          "repeats": 1,
+          "polygons": 65536,
+          "period": 32,
+          "seconds": 1.833544,
+          "memory_mib": 169.23,
+          "staging_bytes": 0
+        },
+        "polygonization/8192/islands/geojson": {
+          "repeats": 1,
+          "polygons": 65536,
+          "period": 32,
+          "seconds": 13.365282,
+          "memory_mib": 169.41,
+          "staging_bytes": 11827241
+        },
+        "polygonization/8192/holes/extract": {
+          "repeats": 1,
+          "polygons": 1,
+          "period": 32,
+          "seconds": 1.651084,
+          "memory_mib": 216.54,
+          "staging_bytes": 0
+        },
+        "polygonization/8192/holes/geojson": {
+          "repeats": 1,
+          "polygons": 1,
+          "period": 32,
+          "seconds": 4.58139,
+          "memory_mib": 290.81,
+          "staging_bytes": 5924560
+        }
+      }
+    }
+  }
+}

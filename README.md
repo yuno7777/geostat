@@ -188,6 +188,23 @@ serialization. The optimized run used 185 MiB peak RSS and matched every source
 pixel. The connected pattern with 65,536 holes took 3.24 seconds and used
 324 MiB peak RSS on the same host. CI uploads the raw reports for both platforms.
 
+### CI performance regression checks
+
+The Windows and Linux export jobs verify that the benchmark rasters preserve
+the source grid and expected wet and nodata pixels. They also rasterize the
+exported vectors back to the source grid. Verification runs after performance
+measurement, and a correctness mismatch fails CI before resource comparison.
+
+The checker expects the same workloads and repeat counts as
+`.github/performance_baselines.json`, seeded from
+[CI run 46241825267](https://github.com/yuno7777/geostat/actions/runs/46241825267).
+It compares median runtime and maximum process memory and sampled staging bytes
+against the matching runner class. The warning thresholds are the larger of
+35% or 0.10 s for runtime, 20% or 16 MiB for memory, and 15% or 1 MiB for staging.
+CI emits advisory warnings for performance. Pass `--strict` to the checker to
+make these warnings fail a controlled run. Remeasure the baselines after a
+deliberate GDAL or benchmark workload change.
+
 ## Workstation diagnostics
 
 Run `uv run geostat doctor` on Windows or Linux. Add `--json` for automation.
