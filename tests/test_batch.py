@@ -11,11 +11,13 @@ from contextlib import closing
 import rasterio
 import torch
 
-from geostat import batch, db, settings
+from geostat import batch, cli, db, settings
 from geostat.unet import SmallUNet
 
 
-def test_batch_cli_resumes_rejects_corruption_and_retries(tmp_path, synthetic_raster_pair):
+def test_batch_cli_resumes_rejects_corruption_and_retries(
+    tmp_path, synthetic_raster_pair, monkeypatch
+):
     data = tmp_path / "scene store"
     artifacts = tmp_path / "output store"
     raw = data / "raw" / settings.DATASET_NAME / settings.DATASET_VERSION
@@ -78,19 +80,36 @@ def test_batch_cli_resumes_rejects_corruption_and_retries(tmp_path, synthetic_ra
             timeout=120,
         )
         assert summary.is_file(), process.stdout + process.stderr
-        return process, {
-            item["scene"]: item
-            for item in json.loads(summary.read_text(encoding="utf-8"))["scenes"]
-        }
+        report = json.loads(summary.read_text(encoding="utf-8"))
+        with closing(db.connect(db_path)) as conn:
+            saved = db.get_run(conn, report["batch_id"])
+            assert json.loads(saved["metrics_json"]) == report
+            assert saved["kind"] == "analyze_batch"
+            assert saved["status"] == ("failed" if report["counts"]["failed"] else "completed")
+        return process, {item["scene"]: item for item in report["scenes"]}, report
 
-    first, initial = invoke("--all", "--jobs", "2", "--retries", "1")
+    first, initial, initial_report = invoke("--all", "--jobs", "2", "--retries", "1")
     assert first.returncode == 1, first.stdout + first.stderr
     assert [item["status"] for item in initial.values()] == ["completed", "completed", "failed"]
     assert initial["Missing_3"]["attempts"] == 2
+    report = initial_report["diagnostics"]
+    assert report["attempts"] == 4 and report["retries"] == 1
+    assert report["failures_by_stage"] == {"inputs": 2}
+    assert report["output_bytes"] > 0 and report["tiles_per_second"] > 0
+    assert report["stage_timings"]["predict"]["samples"] == 2
+    assert (
+        report["stage_timings"]["predict"]["p95_seconds"]
+        >= report["stage_timings"]["predict"]["p50_seconds"]
+    )
 
-    second, reused = invoke("--scene", "Beta_2", "--scene", "Alpha_1", "--scene", "Beta_2")
+    second, reused, reused_report = invoke(
+        "--scene", "Beta_2", "--scene", "Alpha_1", "--scene", "Beta_2"
+    )
     assert second.returncode == 0, second.stdout + second.stderr
     assert list(reused) == ["Beta_2", "Alpha_1"]
+    assert reused_report["diagnostics"]["cache_hit_fraction"] == 1.0
+    assert reused_report["diagnostics"]["output_bytes"] == 0
+    assert reused_report["diagnostics"]["stage_timings"] == {}
     assert all(
         s["status"] == "reused" and s["run_id"] == initial[k]["run_id"] for k, s in reused.items()
     )
@@ -106,7 +125,9 @@ def test_batch_cli_resumes_rejects_corruption_and_retries(tmp_path, synthetic_ra
     original = corrupted.read_bytes()
     corrupted.write_bytes(b"X" + original[1:])
     assert corrupted.stat().st_size == len(original)
-    third, updated = invoke("--scene", "Alpha_1", "--scene", "Beta_2", "--jobs", "2")
+    third, updated, updated_report = invoke(
+        "--scene", "Alpha_1", "--scene", "Beta_2", "--jobs", "2"
+    )
     assert third.returncode == 0, third.stdout + third.stderr
     assert [item["status"] for item in updated.values()] == ["completed", "completed"]
     assert updated["Alpha_1"]["run_id"] != alpha_old
@@ -116,6 +137,35 @@ def test_batch_cli_resumes_rejects_corruption_and_retries(tmp_path, synthetic_ra
             row = db.latest_run_kind(conn, "analyze", scene_id=scene)
             assert row["id"] == updated[scene]["run_id"]
             assert row["model_id"] == "batch-test"
+            assert json.loads(row["config_json"])["batch_id"] == updated_report["batch_id"]
+
+    monkeypatch.setattr(settings, "DB_PATH", db_path)
+    monkeypatch.setattr(settings, "DATA_DIR", data)
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", artifacts)
+    monkeypatch.setattr(
+        batch,
+        "analyze_batch",
+        lambda *args, **kwargs: ([batch.SceneResult("Alpha_1", "pending", 0)], True),
+    )
+    assert (
+        cli.main(
+            [
+                "analyze-batch",
+                "--run",
+                train.run_id,
+                "--scene",
+                "Alpha_1",
+                "--summary",
+                str(summary),
+            ]
+        )
+        == 130
+    )
+    cancelled_report = json.loads(summary.read_text(encoding="utf-8"))
+    with closing(db.connect(db_path)) as conn:
+        cancelled_run = db.get_run(conn, cancelled_report["batch_id"])
+        assert cancelled_run["status"] == "cancelled"
+        assert json.loads(cancelled_run["metrics_json"]) == cancelled_report
 
 
 def test_batch_interrupt_drains_active_scenes_and_leaves_rest_pending(monkeypatch, tmp_path):
@@ -147,3 +197,8 @@ def test_batch_interrupt_drains_active_scenes_and_leaves_rest_pending(monkeypatc
     assert cancelled
     assert submitted == ["A_1"]
     assert [r.status for r in results] == ["completed", "pending"]
+
+    report = batch.summarize_batch("interrupted", results, cancelled, 2.0)
+    assert report["cancelled"]
+    assert report["counts"] == {"completed": 1, "reused": 0, "failed": 0, "pending": 1}
+    assert report["diagnostics"]["new_exports_per_second"] == 0.5

@@ -7,6 +7,7 @@ import sys
 from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 from geostat import db, settings
@@ -345,7 +346,7 @@ def cmd_analyze(ns: argparse.Namespace) -> int:
 
 def cmd_analyze_batch(ns: argparse.Namespace) -> int:
     from geostat import geoio
-    from geostat.batch import BatchModel, analyze_batch
+    from geostat.batch import BatchModel, analyze_batch, summarize_batch
     from geostat.inference import _validate_options
     from geostat.provenance import sha256_hex
 
@@ -363,24 +364,49 @@ def cmd_analyze_batch(ns: argparse.Namespace) -> int:
         scenes = [str(row["id"]) for row in db.list_scenes(conn)] if ns.all_scenes else ns.scene
     _validate_options(ns.tile_size, threshold)
     model = BatchModel(model_id, checkpoint, sha256_hex(checkpoint), threshold, ns.tile_size)
-    results, cancelled = analyze_batch(
-        scenes,
-        model,
-        jobs=ns.jobs,
-        retries=ns.retries,
-        resume=not ns.force,
-    )
-    counts = {
-        state: sum(r.status == state for r in results)
-        for state in ("completed", "reused", "failed", "pending")
-    }
+    if not scenes:
+        raise ValueError("no registered scenes selected")
+    with (
+        closing(db.connect()) as conn,
+        db.begin_run(
+            conn,
+            "analyze_batch",
+            model_id=model_id,
+            console=False,
+            config={
+                "training_run": ns.run,
+                "scenes": scenes,
+                "jobs": ns.jobs,
+                "retries": ns.retries,
+                "tile_size": ns.tile_size,
+                "resume": not ns.force,
+            },
+        ) as run,
+    ):
+        print(f"analyze-batch started: {run.run_id}", file=sys.stderr, flush=True)
+        start = perf_counter()
+        results, cancelled = analyze_batch(
+            scenes,
+            model,
+            jobs=ns.jobs,
+            retries=ns.retries,
+            resume=not ns.force,
+            batch_id=run.run_id,
+        )
+        report = summarize_batch(run.run_id, results, cancelled, perf_counter() - start)
+        counts = report["counts"]
+        run.set_metrics(report)
+        if cancelled:
+            run.finish(status="cancelled")
+        elif counts["failed"]:
+            run.fail(f"{counts['failed']} scene(s) failed")
     if ns.summary is not None:
         ns.summary.parent.mkdir(parents=True, exist_ok=True)
-        geoio.save_json(
-            ns.summary,
-            {"cancelled": cancelled, "counts": counts, "scenes": [asdict(r) for r in results]},
-        )
-    print("analyze-batch " + ", ".join(f"{key}={value}" for key, value in counts.items()))
+        geoio.save_json(ns.summary, report)
+    print(
+        f"analyze-batch {run.run_id} "
+        + ", ".join(f"{key}={value}" for key, value in counts.items())
+    )
     return 130 if cancelled else 1 if counts["failed"] else 0
 
 

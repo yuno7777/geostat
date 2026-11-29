@@ -107,6 +107,21 @@ fails, 2 for an invalid invocation, and 130 for an interrupted batch.
 - Raster scans and model input windows use bounded reads. CLI scene export writes predictions and masks by window and streams GeoJSON from a complete on-disk wet mask. GDAL polygonization can still use substantial memory for complex boundaries. The Python array API retains both whole-scene arrays. Overlay indexes flood polygons and dissolves intersecting candidates locally to avoid double-counting flood overlap.
 - Re-run `analyze` for older outputs generated from projected rasters and run `exposure --refresh` afterward. The existing SQLite schema and WGS84 cache files remain readable.
 
+## Batch diagnostics
+
+Each invocation prints a batch ID and stores its final report in
+`GET /api/runs/{batch_id}` under `metrics_json`. The optional `--summary` JSON
+contains the same report. New scene attempts reference the batch ID in their
+configuration. Interrupted batches retain the outcomes of active workers
+and mark undispatched scenes pending.
+
+Reports include retries, cache-hit fraction among finished scenes, failures
+by stage, new output bytes, and wall-clock throughput. Stage timing percentiles
+include every recorded attempt that reached the stage. Reused exports contribute
+cache hits but add no bytes, pixels, tiles, or stage timings to the current batch.
+Memory peaks are sampled per worker process. The staging peak reflects the
+largest individual attempt, with concurrent batch totals available for future work.
+
 ## Export diagnostics
 
 New single-scene and batch exports store diagnostics under

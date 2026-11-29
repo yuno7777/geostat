@@ -5,7 +5,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 from geostat.provenance import code_revision, environment_snapshot, utcnow
@@ -249,7 +249,8 @@ def begin_run(
     )
     try:
         yield ctx
-        ctx.finish()
+        if ctx.status == "started":
+            ctx.finish()
     except Exception as exc:  # noqa: BLE001 - must record failure details
         ctx.fail(repr(exc))
         raise
@@ -319,8 +320,8 @@ class RunCtx:
     def add_artifact(self, role: str, path: str | Path) -> None:
         self.artifact_paths[role] = str(Path(path).resolve())
 
-    def finish(self) -> str:
-        self.status = "completed"
+    def finish(self, *, status: Literal["completed", "cancelled"] = "completed") -> str:
+        self.status = status
         self.finished_at = utcnow()
         self.conn.execute(
             "UPDATE runs SET status=?, finished_at=?, artifact_paths_json=? WHERE id=?",
@@ -328,7 +329,7 @@ class RunCtx:
         )
         self.conn.commit()
         if self.console:
-            print(f"[run:{self.run_id}] completed")
+            print(f"[run:{self.run_id}] {self.status}")
         return self.run_id
 
     def fail(self, err: str) -> None:
