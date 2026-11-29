@@ -135,6 +135,44 @@ def test_inventory_identifies_owned_scratch(tmp_path):
         )
 
 
+@pytest.mark.parametrize("linked", ["lock", "metadata", "directory"])
+def test_inventory_rejects_symlinked_ownership(tmp_path, linked):
+    from geostat import ownership
+
+    root = tmp_path / "runs"
+    lock = ownership.RunOwnership(root, "run-1")
+    lock.close()
+    path = ownership.owner_path(root, "run-1")
+    target = {"lock": path, "metadata": path.with_suffix(".json"), "directory": path.parent}[linked]
+    moved = target.with_name(target.name + "-original")
+    target.rename(moved)
+    try:
+        target.symlink_to(moved, target_is_directory=linked == "directory")
+    except OSError:
+        pytest.skip("symbolic links are unavailable to this user")
+
+    assert ownership.inspect_owner(root, "run-1")["state"] == "unknown"
+    with pytest.raises(ValueError, match="symbolic links"):
+        with ownership.claim_inactive(root, "run-1"):
+            pass
+
+
+def test_inventory_rejects_boolean_owner_pid(tmp_path):
+    from geostat import ownership
+
+    lock = ownership.RunOwnership(tmp_path, "run-1")
+    lock.close()
+    metadata = ownership.owner_path(tmp_path, "run-1").with_suffix(".json")
+    record = json.loads(metadata.read_text(encoding="utf-8"))
+    record["pid"] = True
+    metadata.write_text(json.dumps(record), encoding="utf-8")
+
+    assert ownership.inspect_owner(tmp_path, "run-1")["state"] == "unknown"
+    with pytest.raises(ValueError, match="cannot be verified"):
+        with ownership.claim_inactive(tmp_path, "run-1"):
+            pass
+
+
 def test_recovery_claim_prevents_races_and_records_failure(tmp_path, monkeypatch, capsys):
     import subprocess
     import sys
