@@ -71,3 +71,65 @@ def test_abruptly_terminated_run_appears_in_inventory(tmp_path):
         report = recovery.inventory(conn, tmp_path, 1)
         assert [run["id"] for run in report["runs"]] == ["crashed-run"]
         assert db.get_run(conn, "crashed-run")["status"] == "started"
+
+
+def test_ownership_tracks_live_and_exited_process(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from geostat import ownership
+
+    root = tmp_path / "runs"
+    env = dict(os.environ, GEOSTAT_ARTIFACTS_DIR=str(tmp_path / "artifacts"))
+    script = (
+        "import sys; from pathlib import Path; from geostat.ownership import RunOwnership; "
+        "lock=RunOwnership(Path(sys.argv[1]), 'live-run'); print('ready', flush=True); "
+        "sys.stdin.readline()"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-u", "-c", script, str(root)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        assert process.stdout.readline().strip() == "ready"
+        assert ownership.inspect_owner(root, "live-run")["state"] == "active"
+    finally:
+        process.kill()
+        process.communicate(timeout=20)
+    assert ownership.inspect_owner(root, "live-run")["state"] == "inactive"
+    assert ownership.inspect_owner(root, "never-created")["state"] == "unknown"
+
+    other = ownership.owner_path(root, "other").with_suffix(".json")
+    other.write_text(
+        json.dumps({"run_id": "other", "host": "different-host", "pid": 1}), encoding="utf-8"
+    )
+    assert ownership.inspect_owner(root, "other")["state"] == "unknown"
+
+
+def test_inventory_identifies_owned_scratch(tmp_path):
+    from geostat import ownership
+
+    root = tmp_path / "runs"
+    root.mkdir()
+    scratch = root / ".geostat-export-123"
+    scratch.mkdir()
+    (scratch / ".geostat-owner.json").write_text(json.dumps({"run_id": "run-1"}), encoding="utf-8")
+    lock = ownership.RunOwnership(root, "run-1")
+    os.utime(scratch, (1, 1))
+    try:
+        with closing(db.connect(tmp_path / "registry.sqlite3")) as conn:
+            db.init_db(conn)
+            item = recovery.inventory(conn, root, 1)["scratch_directories"][0]
+            # Same-process POSIX locks use separate open descriptions.
+            assert item["owner"]["state"] == "active"
+            assert item["owner"]["run_id"] == "run-1"
+    finally:
+        lock.close()
+    with closing(db.connect(tmp_path / "registry.sqlite3")) as conn:
+        assert (
+            recovery.inventory(conn, root, 1)["scratch_directories"][0]["owner"]["state"]
+            == "inactive"
+        )

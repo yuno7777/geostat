@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from geostat.ownership import inspect_owner
+
 SCRATCH_PREFIXES = (".geostat-export-", ".geostat-batch-", ".geostat-monitor-")
 
 
@@ -25,6 +27,7 @@ def inventory(conn: sqlite3.Connection, root: Path, age_hours: float) -> dict[st
             "kind": row["kind"],
             "started_at": row["started_at"],
             "scene_id": row["scene_id"],
+            "owner": inspect_owner(root, row["id"]),
         }
         for row in conn.execute(
             "SELECT id, kind, started_at, scene_id FROM runs "
@@ -43,10 +46,21 @@ def inventory(conn: sqlite3.Connection, root: Path, age_hours: float) -> dict[st
                 continue
             if modified > cutoff:
                 continue
+            owner: dict[str, Any] = {"state": "unknown", "reason": "scratch owner missing"}
+            try:
+                marker = path / ".geostat-owner.json"
+                if not marker.is_symlink():
+                    payload = json.loads(marker.read_text(encoding="utf-8"))
+                    if isinstance(payload, dict) and isinstance(payload.get("run_id"), str):
+                        run_id = payload["run_id"]
+                        owner = {"run_id": run_id, **inspect_owner(root, run_id)}
+            except (OSError, ValueError, TypeError):
+                pass
             scratch.append(
                 {
                     "path": str(path.absolute()),
                     "modified_at": datetime.fromtimestamp(modified, UTC).isoformat(),
+                    "owner": owner,
                 }
             )
     return {

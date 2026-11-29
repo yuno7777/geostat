@@ -182,7 +182,7 @@ def test_failed_polygon_export_leaves_no_published_products(tmp_path, monkeypatc
         assert diagnostics["stages"]["predict"]["status"] == "completed"
         assert diagnostics["stages"]["polygonize"]["status"] == "failed"
         assert "publish" not in diagnostics["stages"]
-    assert list(root.iterdir()) == []
+    assert {path.name for path in root.iterdir()} == {".geostat-owners"}
 
 
 def test_export_disk_full_before_publication(tmp_path, monkeypatch):
@@ -228,4 +228,4 @@ def test_export_disk_full_before_publication(tmp_path, monkeypatch):
         row = db.get_run(conn, run.run_id)
         assert row["status"] == "failed"
         assert json.loads(row["metrics_json"])["diagnostics"]["failed_stage"] == "cog"
-    assert list(root.iterdir()) == []
+    assert {path.name for path in root.iterdir()} == {".geostat-owners"}

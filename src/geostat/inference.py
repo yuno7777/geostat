@@ -201,6 +201,7 @@ def _export_scene_flood(
         rasterio.Env(GDAL_CACHEMAX=64 * 1024**2, CPL_TMPDIR=scratch),
     ):
         work = Path(scratch)
+        geoio.save_json(work / ".geostat-owner.json", {"run_id": run.run_id})
 
         products = work / "products"
         products.mkdir()
