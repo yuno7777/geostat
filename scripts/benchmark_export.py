@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 import rasterio
+from rasterio.features import rasterize
 from rasterio.windows import Window
 
 from geostat.diagnostics import SAMPLE_SECONDS
@@ -52,6 +53,45 @@ def write_scene(path: Path, side: int, pattern: str) -> None:
                     y, x = np.ogrid[row : row + h, col : col + w]
                     pixels[:, (y % 32 >= 16) | (x % 32 >= 16)] = -9999
                 ds.write(pixels, window=Window(col, row, w, h))
+
+
+def verify_products(source: Path, result: dict[str, Any]) -> None:
+    from geostat import geoio
+
+    with (
+        rasterio.open(source) as inputs,
+        rasterio.open(result["prob_cog"]) as prob,
+        rasterio.open(result["mask_cog"]) as mask,
+    ):
+        for product in (prob, mask):
+            if (product.shape, product.crs, product.transform) != (
+                inputs.shape,
+                inputs.crs,
+                inputs.transform,
+            ):
+                raise RuntimeError("export benchmark product changed the raster grid")
+        features = geoio.load_json(Path(result["geojson"]))["features"]
+        restored = rasterize(
+            (feature["geometry"] for feature in features),
+            out_shape=inputs.shape,
+            transform=inputs.transform,
+            dtype="uint8",
+        )
+        for _, window in inputs.block_windows(1):
+            expected = np.isfinite(
+                geoio.read_pixels(inputs, (1, 2), window=window, as_float=True)
+            ).any(axis=0)
+            mask_pixels = mask.read(1, window=window)
+            scores = prob.read(1, window=window)
+            if (
+                not np.array_equal(mask_pixels, np.where(expected, 1, 255))
+                or not np.array_equal(restored[window.toslices()], expected)
+                or not np.isnan(scores[~expected]).all()
+                or not np.all((scores[expected] >= 0.5) & (scores[expected] <= 1.0))
+            ):
+                raise RuntimeError(
+                    f"export benchmark products differ from the seeded mask in {window}"
+                )
 
 
 def trial(side: int, pattern: str) -> dict[str, Any]:
@@ -99,11 +139,14 @@ def trial(side: int, pattern: str) -> dict[str, Any]:
             or result["n_water_pred_px"] != result["n_valid_px"]
         ):
             raise RuntimeError("benchmark output does not match the seeded scene topology")
+        process_peak = peak_mib()
+        verify_products(path / f"{SCENE}_S1Hand.tif", result)
         return {
+            "verified": True,
             "side": side,
             "pattern": pattern,
             "elapsed_seconds": round(elapsed, 4),
-            "process_peak_mib": round(peak_mib(), 2),
+            "process_peak_mib": round(process_peak, 2),
             "stages": result["diagnostics"]["stages"],
             "polygons": result["polys"],
             "valid_pixels": result["n_valid_px"],
