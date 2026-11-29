@@ -14,11 +14,11 @@ from typing import Any
 
 import numpy as np
 import rasterio
-from _process_memory import peak_mib
-from benchmark_export import measure_stage
 from rasterio.features import rasterize, shapes
 
+from geostat.diagnostics import StageReport, measure_stage
 from geostat.geoio import load_json, write_water_geojson
+from geostat.process_memory import peak_mib
 
 BLOCK = 256
 PATTERNS = ("islands", "holes")
@@ -86,7 +86,7 @@ def trial(side: int, period: int, pattern: str, mode: str, verify: bool) -> dict
         gdal_temp.mkdir()
         mask = root / "wet.tif"
         geojson = work / "flood.geojson"
-        stage: dict[str, dict[str, float | int]] = {}
+        stage: dict[str, StageReport] = {}
         with rasterio.Env(GDAL_CACHEMAX=64 * 1024**2, CPL_TMPDIR=str(gdal_temp)):
             write_mask(mask, side, period, pattern)
             with measure_stage(stage, mode, work, gdal_temp):

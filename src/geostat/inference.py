@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, ExitStack, nullcontext
+from collections.abc import Iterator
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from typing import Any
 
 import numpy as np
@@ -17,6 +18,7 @@ from rasterio.windows import Window
 import geostat.settings as settings
 from geostat import geoio, integrity, metrics
 from geostat.dataset import normalize_db
+from geostat.diagnostics import SAMPLE_SECONDS, StageReport, measure_stage
 from geostat.settings import DATASET_NAME, DATASET_VERSION, RAW_DIR
 from geostat.unet import DOWNSAMPLE_FACTOR, SmallUNet
 
@@ -121,14 +123,57 @@ def export_scene_flood(
     threshold: float = 0.5,
     tile_size: int = 256,
     make_label_comparison: bool = True,
-    _profile_stage: Callable[[str, Path], AbstractContextManager[None]] | None = None,
 ) -> dict[str, Any]:
     """Write and publish scene products without holding whole-scene arrays."""
-    _validate_options(tile_size, threshold)
-    state = torch.load(weights_path, map_location="cpu", weights_only=True)
-    channels = tuple(int(c) for c in state["channels"])
-    model = SmallUNet(in_ch=2, out_ch=1, channels=channels)
-    model.load_state_dict(state["state_dict"])
+    reports: dict[str, StageReport] = {}
+    start = perf_counter()
+    diagnostics: dict[str, Any] = {"sample_interval_ms": SAMPLE_SECONDS * 1000, "stages": reports}
+    try:
+        result = _export_scene_flood(
+            run, scene, weights_path, threshold, tile_size, make_label_comparison, reports
+        )
+    except Exception as exc:
+        diagnostics.update(
+            elapsed_seconds=perf_counter() - start,
+            error_type=type(exc).__name__,
+            failed_stage=next(
+                (name for name, stage in reports.items() if stage["status"] == "failed"), None
+            ),
+        )
+        run.set_metrics({"diagnostics": diagnostics})
+        raise
+    elapsed = reports["predict"]["elapsed_seconds"]
+    diagnostics.update(
+        elapsed_seconds=perf_counter() - start,
+        tiles_per_second=result["stats"]["tiles"] / elapsed if elapsed > 0 else None,
+        valid_pixels_per_second=result["n_valid_px"] / elapsed if elapsed > 0 else None,
+    )
+    result["diagnostics"] = diagnostics
+    run.set_metrics(
+        {
+            k: v
+            for k, v in result.items()
+            if k not in ("prob_cog", "mask_cog", "geojson", "artifact_manifest", "stats")
+        }
+    )
+    return result
+
+
+def _export_scene_flood(
+    run: Any,
+    scene: str,
+    weights_path: Path,
+    threshold: float,
+    tile_size: int,
+    make_label_comparison: bool,
+    reports: dict[str, StageReport],
+) -> dict[str, Any]:
+    with measure_stage(reports, "load_checkpoint"):
+        _validate_options(tile_size, threshold)
+        state = torch.load(weights_path, map_location="cpu", weights_only=True)
+        channels = tuple(int(c) for c in state["channels"])
+        model = SmallUNet(in_ch=2, out_ch=1, channels=channels)
+        model.load_state_dict(state["state_dict"])
 
     root = settings.runs_dir()
     root.mkdir(parents=True, exist_ok=True)
@@ -143,19 +188,16 @@ def export_scene_flood(
     label_path = _scene_path(scene, "Label")
     have_labels = make_label_comparison and label_path.exists()
     with (
-        rasterio.Env(GDAL_CACHEMAX=64 * 1024**2),
         TemporaryDirectory(prefix=".geostat-export-", dir=root) as scratch,
+        rasterio.Env(GDAL_CACHEMAX=64 * 1024**2, CPL_TMPDIR=scratch),
     ):
         work = Path(scratch)
-
-        def stage(name: str) -> AbstractContextManager[None]:
-            return _profile_stage(name, work) if _profile_stage is not None else nullcontext()
 
         products = work / "products"
         products.mkdir()
         raw_prob, raw_mask, raw_wet = (work / name for name in ("prob.tif", "mask.tif", "wet.tif"))
         with ExitStack() as stack:
-            stack.enter_context(stage("predict"))
+            stack.enter_context(measure_stage(reports, "predict", work))
             source = stack.enter_context(rasterio.open(_scene_path(scene, "S1")))
             meta = geoio.raster_meta(source)
             labels = stack.enter_context(rasterio.open(label_path)) if have_labels else None
@@ -203,7 +245,7 @@ def export_scene_flood(
                         wet, lab == 1, usable & np.isin(lab, (0, 1))
                     ).items():
                         counts[key] += value
-        with stage("cog"):
+        with measure_stage(reports, "cog", work):
             for raw, destination in ((raw_prob, prob_path), (raw_mask, mask_path)):
                 copy_raster(
                     raw,
@@ -213,14 +255,15 @@ def export_scene_flood(
                     blocksize=512,
                     BIGTIFF="IF_SAFER",
                 )
-        with stage("polygonize"):
+        with measure_stage(reports, "polygonize", work):
             polygon_count = geoio.write_water_geojson(raw_wet, products / geojson_path.name)
-        with stage("checksums"):
+        with measure_stage(reports, "checksums", work):
             integrity.write_manifest(
                 products / manifest_path.name,
                 {role: products / path.name for role, path in flood_products.items()},
             )
-        products.replace(out_dir)
+        with measure_stage(reports, "publish", work, out_dir):
+            products.replace(out_dir)
 
     result: dict[str, Any] = {
         "scene": scene,
@@ -249,11 +292,4 @@ def export_scene_flood(
     for role, path in flood_products.items():
         run.add_artifact(role, path)
     run.add_artifact(integrity.MANIFEST_ROLE, manifest_path)
-    run.set_metrics(
-        {
-            k: v
-            for k, v in result.items()
-            if k not in ("prob_cog", "mask_cog", "geojson", "artifact_manifest", "stats")
-        }
-    )
     return result

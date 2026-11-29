@@ -1,4 +1,4 @@
-"""Process memory measurements for the standalone benchmarks."""
+"""Process memory measurements for GeoStat and its benchmarks."""
 
 import os
 import sys

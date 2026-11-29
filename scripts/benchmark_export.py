@@ -6,72 +6,21 @@ import os
 import platform
 import subprocess
 import sys
-from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
 from time import perf_counter
 from typing import Any
 
 import numpy as np
 import rasterio
-from _process_memory import peak_mib, resident_bytes
 from rasterio.windows import Window
+
+from geostat.diagnostics import SAMPLE_SECONDS
+from geostat.process_memory import peak_mib
 
 SCENE = "Benchmark_1"
 TILE = 256
-SAMPLE_SECONDS = 0.02
-MIB = 1024**2
-
-
-def _working_bytes(*directories: Path) -> int:
-    total = 0
-    for directory in directories:
-        for path in directory.rglob("*"):
-            with suppress(FileNotFoundError):
-                if path.is_file():
-                    total += path.stat().st_size
-    return total
-
-
-@contextmanager
-def measure_stage(
-    report: dict[str, dict[str, float | int]],
-    name: str,
-    work: Path,
-    gdal_temp: Path,
-) -> Iterator[None]:
-    start = perf_counter()
-    initial_rss = resident_bytes()
-    peak_rss = initial_rss
-    peak_disk = _working_bytes(work, gdal_temp)
-    samples = 1
-    done = Event()
-
-    def sample() -> None:
-        nonlocal peak_rss, peak_disk, samples
-        while not done.wait(SAMPLE_SECONDS):
-            peak_rss = max(peak_rss, resident_bytes())
-            peak_disk = max(peak_disk, _working_bytes(work, gdal_temp))
-            samples += 1
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(sample)
-        try:
-            yield
-        finally:
-            elapsed = perf_counter() - start
-            done.set()
-            future.result()
-    report[name] = {
-        "elapsed_seconds": round(elapsed, 4),
-        "initial_resident_mib": round(initial_rss / MIB, 2),
-        "sampled_peak_resident_mib": round(max(peak_rss, resident_bytes()) / MIB, 2),
-        "sampled_peak_staging_bytes": max(peak_disk, _working_bytes(work, gdal_temp)),
-        "samples": samples + 1,
-    }
 
 
 def write_scene(path: Path, side: int, pattern: str) -> None:
@@ -110,8 +59,6 @@ def trial(side: int, pattern: str) -> dict[str, Any]:
         root = Path(temporary)
         os.environ["GEOSTAT_DATA_DIR"] = str(root / "data")
         os.environ["GEOSTAT_ARTIFACTS_DIR"] = str(root / "artifacts")
-        gdal_temp = root / "gdal"
-        gdal_temp.mkdir()
 
         import torch
 
@@ -134,8 +81,7 @@ def trial(side: int, pattern: str) -> dict[str, Any]:
         path = settings.RAW_DIR / settings.DATASET_NAME / settings.DATASET_VERSION / "S1Hand"
         write_scene(path / f"{SCENE}_S1Hand.tif", side, pattern)
 
-        stages: dict[str, dict[str, float | int]] = {}
-        with closing(db.connect()) as conn, rasterio.Env(CPL_TMPDIR=str(gdal_temp)):
+        with closing(db.connect()) as conn:
             db.init_db(conn)
             with db.begin_run(conn, "analyze", console=False) as run:
                 start = perf_counter()
@@ -145,7 +91,6 @@ def trial(side: int, pattern: str) -> dict[str, Any]:
                     SCENE,
                     weights,
                     make_label_comparison=False,
-                    _profile_stage=lambda name, work: measure_stage(stages, name, work, gdal_temp),
                 )
                 elapsed = perf_counter() - start
         expected_polygons = 1 if pattern == "patchy" else ((side + 31) // 32) ** 2
@@ -159,7 +104,7 @@ def trial(side: int, pattern: str) -> dict[str, Any]:
             "pattern": pattern,
             "elapsed_seconds": round(elapsed, 4),
             "process_peak_mib": round(peak_mib(), 2),
-            "stages": stages,
+            "stages": result["diagnostics"]["stages"],
             "polygons": result["polys"],
             "valid_pixels": result["n_valid_px"],
             "product_bytes": sum(

@@ -18,13 +18,13 @@ import numpy as np
 import pyproj
 import rasterio
 import shapely
-from _process_memory import peak_mib
 from rasterio import Affine
 from rasterio.windows import Window
 from shapely.geometry import LineString, box
 
 from geostat import geoio
 from geostat.exposure import exposure_summary
+from geostat.process_memory import peak_mib
 
 SIZES = {
     "small": (100, 1_000, 512),
