@@ -8,7 +8,6 @@ from threading import Event, Thread
 from time import perf_counter
 from typing import Literal, TypedDict
 
-from geostat import settings
 from geostat.process_memory import resident_bytes
 
 SAMPLE_SECONDS = 0.02
@@ -91,7 +90,9 @@ def measure_stage(report: dict[str, StageReport], name: str, *workdirs: Path) ->
 def export_scratch_prefix(batch_id: str | None) -> str:
     if batch_id is None:
         return ".geostat-export-"
-    return f".geostat-batch-{settings.path_component(batch_id, 'batch')}-export-"
+    from geostat.settings import path_component
+
+    return f".geostat-batch-{path_component(batch_id, 'batch')}-export-"
 
 
 BATCH_SAMPLE_SECONDS = 0.05
