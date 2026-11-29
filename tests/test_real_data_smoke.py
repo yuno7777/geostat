@@ -125,6 +125,9 @@ def test_real_scene_cli_cog_geojson_and_api(api_client, tmp_path, monkeypatch):
     assert scene["label_asset_id"]["sha256"] == RASTERS["Label"][2]
     assert scene["s1_asset_id"]["bbox_wgs84"] == payload["_geostat_meta"]["bbox_wgs84"]
     analysis = get_json(f"/api/analyses/{SCENE}")
+    diagnostics = get_json(f"/api/runs/{analysis['run_id']}")["metrics_json"]["diagnostics"]
+    assert diagnostics["stages"]["publish"]["status"] == "completed"
+    assert diagnostics["tiles_per_second"] > 0
     assert analysis["metrics"]["n_valid"] == 262057
     assert analysis["metrics"]["tp"] == 153006
 

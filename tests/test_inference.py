@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -98,6 +99,21 @@ def test_border_tiles_and_cog_nodata(tmp_path, monkeypatch):
                 tile_size=9,
                 make_label_comparison=False,
             )
+        saved = json.loads(db.get_run(conn, run.run_id)["metrics_json"])["diagnostics"]
+    assert saved == result["diagnostics"]
+    assert saved["tiles_per_second"] > 0
+    assert saved["valid_pixels_per_second"] > 0
+    stages = saved["stages"]
+    assert set(stages) == {
+        "load_checkpoint",
+        "predict",
+        "cog",
+        "polygonize",
+        "checksums",
+        "publish",
+    }
+    assert all(stage["status"] == "completed" for stage in stages.values())
+    assert stages["predict"]["sampled_peak_staging_bytes"] > 0
     assert result["stats"]["tiles"] == 6
     assert result["n_valid_px"] == result["n_water_pred_px"] == 208
     assert result["nan_masked_prob_is_nan_outside_valid"]
@@ -158,5 +174,12 @@ def test_failed_polygon_export_leaves_no_published_products(tmp_path, monkeypatc
                     tile_size=9,
                     make_label_comparison=False,
                 )
-        assert db.get_run(conn, run.run_id)["status"] == "failed"
+        failed = db.get_run(conn, run.run_id)
+        assert failed["status"] == "failed"
+        diagnostics = json.loads(failed["metrics_json"])["diagnostics"]
+        assert diagnostics["failed_stage"] == "polygonize"
+        assert diagnostics["error_type"] == "GeoError"
+        assert diagnostics["stages"]["predict"]["status"] == "completed"
+        assert diagnostics["stages"]["polygonize"]["status"] == "failed"
+        assert "publish" not in diagnostics["stages"]
     assert list(root.iterdir()) == []
