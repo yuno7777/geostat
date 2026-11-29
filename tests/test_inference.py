@@ -183,3 +183,49 @@ def test_failed_polygon_export_leaves_no_published_products(tmp_path, monkeypatc
         assert diagnostics["stages"]["polygonize"]["status"] == "failed"
         assert "publish" not in diagnostics["stages"]
     assert list(root.iterdir()) == []
+
+
+def test_export_disk_full_before_publication(tmp_path, monkeypatch):
+    import errno
+    from contextlib import closing
+
+    import pytest
+
+    from geostat import db, inference, settings
+
+    root = tmp_path / "artifacts"
+    raw = tmp_path / "data"
+    monkeypatch.setattr(settings, "runs_dir", lambda: root)
+    monkeypatch.setattr(inference, "RAW_DIR", raw)
+    source = raw / settings.DATASET_NAME / settings.DATASET_VERSION / "S1Hand"
+    source.mkdir(parents=True)
+    with rasterio.open(
+        source / "full_S1Hand.tif",
+        "w",
+        driver="GTiff",
+        width=16,
+        height=16,
+        count=2,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=rasterio.Affine(0.01, 0, 70, 0, -0.01, 20),
+    ) as dst:
+        dst.write(np.full((2, 16, 16), -13, dtype=np.float32))
+    model = SmallUNet(channels=(2, 4, 8, 16))
+    weights = tmp_path / "weights.pth"
+    torch.save({"channels": [2, 4, 8, 16], "state_dict": model.state_dict()}, weights)
+
+    def disk_full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(inference, "copy_raster", disk_full)
+    with closing(db.connect(tmp_path / "data.sqlite3")) as conn:
+        db.init_db(conn)
+        with pytest.raises(OSError) as error:
+            with db.begin_run(conn, "analyze", console=False) as run:
+                inference.export_scene_flood(conn, run, "full", weights, tile_size=16)
+        assert error.value.errno == errno.ENOSPC
+        row = db.get_run(conn, run.run_id)
+        assert row["status"] == "failed"
+        assert json.loads(row["metrics_json"])["diagnostics"]["failed_stage"] == "cog"
+    assert list(root.iterdir()) == []

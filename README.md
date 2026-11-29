@@ -128,6 +128,20 @@ pages more than once and exclude the coordinator. Disk totals exclude
 published artifacts and unrelated work. Brief spikes between samples may be
 missed.
 
+## Recovery inventory
+
+```bash
+uv run geostat recovery --older-than-hours 24
+```
+
+This prints JSON listing old runs still marked `started` and old GeoStat
+scratch directories. It opens the registry read-only and leaves every entry
+untouched. A run or scratch directory can still belong to a live process:
+the age filter uses the run start time or directory modification time and
+does not prove that work has stopped. Check process activity and run history
+before acting on an entry. Published run directories are excluded from the
+scratch inventory.
+
 ## Export diagnostics
 
 New single-scene and batch exports store diagnostics under

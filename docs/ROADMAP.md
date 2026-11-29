@@ -19,6 +19,8 @@ a held-out evaluation verifies their assumptions and limitations.
 - [x] Stress-test large fragmented masks, verify connectivity and hole counts, and reduce per-feature GeoJSON export overhead.
 - [ ] Revisit tiled stitching if larger masks exceed practical memory budgets on analyst hardware.
 - [x] Add resumable `analyze-batch` with bounded concurrency, progress, cancellation and input fingerprinting.
+- [x] Inventory old started runs and scratch directories without changing them. Test abrupt process termination and disk-full export failure.
+- [ ] Add reliable ownership and liveness tracking for active work, then implement recovery and scratch cleanup.
 - [x] Record flood product hashes, verify them on batch resume, and add `geostat doctor` for GDAL, CPU/GPU, registry, storage, and installed assets.
 
 ## Milestone 2 · Scientific validity and inputs

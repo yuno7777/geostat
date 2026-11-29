@@ -53,6 +53,21 @@ def cmd_doctor(ns: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_recovery(ns: argparse.Namespace) -> int:
+    import sqlite3
+
+    from geostat.recovery import format_inventory, inventory
+
+    path = settings.DB_PATH.resolve()
+    if not path.is_file():
+        raise ValueError(f"registry not found: {path}; run geostat init-db first")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+        conn.row_factory = sqlite3.Row
+        report = inventory(conn, settings.ARTIFACTS_DIR / "runs", ns.older_than_hours)
+    print(format_inventory(report))
+    return 0
+
+
 def cmd_init_db(_: argparse.Namespace) -> int:
     conn = db.connect()
     db.init_db(conn)
@@ -509,6 +524,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     doctor.add_argument("--json", action="store_true", help="output machine-readable diagnostics")
     doctor.set_defaults(func=cmd_doctor)
+
+    recovery = sub.add_parser("recovery", help="preview old started runs and scratch directories")
+    recovery.add_argument(
+        "--older-than-hours",
+        type=float,
+        default=24,
+        help="minimum age in hours for inventory entries (default: 24)",
+    )
+    recovery.set_defaults(func=cmd_recovery)
 
     init = sub.add_parser("init-db", help="create/migrate SQLite schema")
     init.set_defaults(func=cmd_init_db)
