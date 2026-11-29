@@ -20,7 +20,8 @@ a held-out evaluation verifies their assumptions and limitations.
 - [ ] Revisit tiled stitching if larger masks exceed practical memory budgets on analyst hardware.
 - [x] Add resumable `analyze-batch` with bounded concurrency, progress, cancellation and input fingerprinting.
 - [x] Inventory old started runs and scratch directories without changing them. Test abrupt process termination and disk-full export failure.
-- [ ] Add reliable ownership and liveness tracking for active work, then implement recovery and scratch cleanup.
+- [x] Record per-run OS ownership locks and associate new export scratch directories with run IDs.
+- [ ] Add guarded recovery and scratch cleanup after testing lock races and shared-storage behavior.
 - [x] Record flood product hashes, verify them on batch resume, and add `geostat doctor` for GDAL, CPU/GPU, registry, storage, and installed assets.
 
 ## Milestone 2 · Scientific validity and inputs

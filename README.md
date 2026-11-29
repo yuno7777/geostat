@@ -142,6 +142,13 @@ does not prove that work has stopped. Check process activity and run history
 before acting on an entry. Published run directories are excluded from the
 scratch inventory.
 
+New runs hold an operating-system ownership lock for their lifetime. Recovery
+reports a local lock as active or inactive. Missing records, unreadable locks,
+and records from another host report unknown. Export scratch directories carry
+their run ID. Older runs and scratch directories may have unknown ownership.
+Ownership records are retained so that a stale record cannot be confused with
+a newly created lock file.
+
 ## Export diagnostics
 
 New single-scene and batch exports store diagnostics under

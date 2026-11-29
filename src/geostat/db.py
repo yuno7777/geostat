@@ -269,9 +269,9 @@ class RunCtx:
         notes: dict[str, Any] | None = None,
         console: bool = True,
     ) -> None:
-        from geostat.settings import ensure_dirs
+        from geostat import settings
 
-        ensure_dirs()
+        settings.ensure_dirs()
         self.conn = conn
         self.kind = kind
         self.console = console
@@ -287,23 +287,30 @@ class RunCtx:
         self.code_revision = dumps(rev)
         self.config_json = dumps(config or {})
         self.env_json = dumps(environment_snapshot())
-        self.conn.execute(
-            "INSERT INTO runs (id, kind, status, scene_id, model_id, config_json, env_json, code_revision, started_at, notes_json)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (
-                self.run_id,
-                kind,
-                "started",
-                scene_id,
-                model_id,
-                self.config_json,
-                self.env_json,
-                self.code_revision,
-                self.started_at,
-                dumps(notes) if notes else None,
-            ),
-        )
-        self.conn.commit()
+        from geostat.ownership import RunOwnership
+
+        self.ownership = RunOwnership(settings.runs_dir(), self.run_id)
+        try:
+            self.conn.execute(
+                "INSERT INTO runs (id, kind, status, scene_id, model_id, config_json, env_json, code_revision, started_at, notes_json)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    self.run_id,
+                    kind,
+                    "started",
+                    scene_id,
+                    model_id,
+                    self.config_json,
+                    self.env_json,
+                    self.code_revision,
+                    self.started_at,
+                    dumps(notes) if notes else None,
+                ),
+            )
+            self.conn.commit()
+        except BaseException:
+            self.ownership.close()
+            raise
         if console:
             print(f"[run:{self.run_id}] started ({kind})")
 
@@ -328,6 +335,7 @@ class RunCtx:
             (self.status, self.finished_at, dumps(self.artifact_paths), self.run_id),
         )
         self.conn.commit()
+        self.ownership.close()
         if self.console:
             print(f"[run:{self.run_id}] {self.status}")
         return self.run_id
@@ -341,6 +349,7 @@ class RunCtx:
             (self.status, self.finished_at, err, self.run_id),
         )
         self.conn.commit()
+        self.ownership.close()
         if self.console:
             print(f"[run:{self.run_id}] FAILED: {err}")
 
