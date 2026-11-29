@@ -52,9 +52,11 @@ class SceneResult:
     history: tuple[Attempt, ...] = ()
 
 
-def _start_worker() -> None:
+def _start_worker(worker_directory: Path | None = None) -> None:
     # The parent stops dispatching on Ctrl+C. Active workers finish their current scene.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    if worker_directory is not None:
+        (worker_directory / str(os.getpid())).touch()
     import torch
 
     torch.set_num_threads(1)
@@ -153,6 +155,7 @@ def _run_scene(
                         model.checkpoint,
                         tile_size=model.tile_size,
                         threshold=model.threshold,
+                        _batch_id=batch_id,
                     )
                     phase = "post_export_validation"
                     if _fingerprint(scene, model) != fingerprint:
@@ -201,6 +204,7 @@ def analyze_batch(
     retries: int = 0,
     resume: bool = True,
     batch_id: str | None = None,
+    worker_directory: Path | None = None,
 ) -> tuple[list[SceneResult], bool]:
     """Keep at most jobs scenes in flight and report outcomes in input order."""
     if jobs < 1 or retries < 0:
@@ -229,6 +233,7 @@ def analyze_batch(
         max_workers=min(jobs, len(selected)),
         mp_context=multiprocessing.get_context("spawn"),
         initializer=_start_worker,
+        initargs=(worker_directory,),
     ) as pool:
         try:
             while True:

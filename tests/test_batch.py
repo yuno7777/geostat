@@ -96,6 +96,12 @@ def test_batch_cli_resumes_rejects_corruption_and_retries(
     assert report["attempts"] == 4 and report["retries"] == 1
     assert report["failures_by_stage"] == {"inputs": 2}
     assert report["output_bytes"] > 0 and report["tiles_per_second"] > 0
+    resources = report["concurrent_resources"]
+    assert resources["workers_seen"] == 2
+    assert resources["max_workers_sampled"] >= 1
+    assert resources["sampled_peak_total_worker_resident_mib"] > 0
+    assert resources["staging_samples"] >= 1
+    assert not list((artifacts / "runs").glob(".geostat-monitor-*"))
     assert report["stage_timings"]["predict"]["samples"] == 2
     assert (
         report["stage_timings"]["predict"]["p95_seconds"]
@@ -202,3 +208,29 @@ def test_batch_interrupt_drains_active_scenes_and_leaves_rest_pending(monkeypatc
     assert report["cancelled"]
     assert report["counts"] == {"completed": 1, "reused": 0, "failed": 0, "pending": 1}
     assert report["diagnostics"]["new_exports_per_second"] == 0.5
+
+
+def test_batch_monitor_sums_workers_and_only_its_scratch(tmp_path, monkeypatch):
+    from geostat import diagnostics
+
+    memory = {123: 32 * diagnostics.MIB, 456: 16 * diagnostics.MIB}
+    monkeypatch.setattr(diagnostics, "_memory", memory.get)
+    monkeypatch.setattr(diagnostics, "BATCH_SAMPLE_SECONDS", 60.0)
+    for prefix, size in (
+        (diagnostics.export_scratch_prefix("batch-target") + "one", 11),
+        (diagnostics.export_scratch_prefix("batch-target") + "two", 23),
+        (diagnostics.export_scratch_prefix("batch-other") + "one", 100),
+        (diagnostics.export_scratch_prefix(None) + "one", 100),
+    ):
+        scratch = tmp_path / prefix
+        scratch.mkdir()
+        (scratch / "raster.tif").write_bytes(b"x" * size)
+    report = {}
+    with diagnostics.monitor_batch("batch-target", tmp_path, report) as workers:
+        for pid in (123, 456, 999):
+            (workers / str(pid)).touch()
+    assert not workers.exists()
+    assert report["workers_seen"] == 3
+    assert report["max_workers_sampled"] == 2
+    assert report["sampled_peak_total_worker_resident_mib"] == 48
+    assert report["sampled_peak_total_staging_bytes"] == 34

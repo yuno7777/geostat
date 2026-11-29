@@ -347,6 +347,7 @@ def cmd_analyze(ns: argparse.Namespace) -> int:
 def cmd_analyze_batch(ns: argparse.Namespace) -> int:
     from geostat import geoio
     from geostat.batch import BatchModel, analyze_batch, summarize_batch
+    from geostat.diagnostics import monitor_batch
     from geostat.inference import _validate_options
     from geostat.provenance import sha256_hex
 
@@ -385,15 +386,19 @@ def cmd_analyze_batch(ns: argparse.Namespace) -> int:
     ):
         print(f"analyze-batch started: {run.run_id}", file=sys.stderr, flush=True)
         start = perf_counter()
-        results, cancelled = analyze_batch(
-            scenes,
-            model,
-            jobs=ns.jobs,
-            retries=ns.retries,
-            resume=not ns.force,
-            batch_id=run.run_id,
-        )
+        resources: dict[str, int | float | None] = {}
+        with monitor_batch(run.run_id, settings.runs_dir(), resources) as workers:
+            results, cancelled = analyze_batch(
+                scenes,
+                model,
+                jobs=ns.jobs,
+                retries=ns.retries,
+                resume=not ns.force,
+                batch_id=run.run_id,
+                worker_directory=workers,
+            )
         report = summarize_batch(run.run_id, results, cancelled, perf_counter() - start)
+        report["diagnostics"]["concurrent_resources"] = resources
         counts = report["counts"]
         run.set_metrics(report)
         if cancelled:
