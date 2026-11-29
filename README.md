@@ -149,6 +149,20 @@ their run ID. Older runs and scratch directories may have unknown ownership.
 Ownership records are retained so that a stale record cannot be confused with
 a newly created lock file.
 
+To mark one old, locally owned interrupted run as failed, first preview and
+then apply the change. Both commands require an available ownership lock and
+recheck the run status and age inside a SQLite transaction.
+
+```bash
+uv run geostat recovery --run RUN_ID --older-than-hours 24
+uv run geostat recovery --run RUN_ID --older-than-hours 24 --apply
+```
+
+Recovery records a warning event and retains any published artifacts and
+scratch directories. Lock verification is intended for processes sharing the
+same local filesystem and host. Older runs without ownership records and
+runs owned by another host remain unverified.
+
 ## Export diagnostics
 
 New single-scene and batch exports store diagnostics under
